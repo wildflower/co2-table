@@ -1,0 +1,12 @@
+{
+  "name": "CO2 table trainer",
+  "short_name": "CO2 table",
+  "description": "A timer for dry static breath-hold training: the same hold every round, a shorter rest before each one.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#06182b",
+  "theme_color": "#06182b",
+  "icons": [{ "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }]
+}

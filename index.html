@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CO2 table trainer</title>
+<meta name="claude:search" content="A CO2 table timer for dry static breath-hold training, the kind freedivers use. Set the hold time, number of rounds and rest times, press Start, and follow the BREATHE and HOLD phases with a large countdown, beeps and a round tracker, then read a summary of full holds and holds cut short. Dark deep-water look with an aqua breathing phase and an amber hold phase. Also called an apnea table, breath-hold timer or static apnea trainer.">
+<meta name="theme-color" content="#06182b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-512.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="CO2 table">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one narrow column, like a dive computer face. Setup, then one big timer, then a summary. */
+:root {
+  color-scheme: dark;
+  --abyss: #06182b;      /* page */
+  --water: #0d2a45;      /* panels */
+  --line: #21496b;       /* rules and borders */
+  --foam: #e9f4f8;       /* text */
+  --mist: #93b3c6;       /* secondary text */
+  --breathe: #62d6ca;    /* rest phase */
+  --hold: #ffb454;       /* hold phase */
+  --cut: #ff8172;        /* hold cut short */
+  --display: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --body: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --phase: var(--breathe);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; }
+body {
+  background: var(--abyss);
+  color: var(--foam);
+  font-family: var(--body);
+  font-size: 17px;
+  line-height: 1.45;
+  transition: background-color .6s;
+}
+body[data-phase="hold"] { --phase: var(--hold); background: #030f1c; }
+body[data-phase="rest"] { background: #082238; }
+main {
+  max-width: 460px;
+  margin: 0 auto;
+  padding: 20px 18px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+h1 {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: 34px;
+  line-height: 1.05;
+  letter-spacing: .01em;
+  margin: 0;
+  text-wrap: balance;
+}
+h1 sub { font-size: .6em; vertical-align: baseline; position: relative; top: .18em; }
+h2 {
+  font-family: var(--display);
+  font-weight: 500;
+  font-size: 16px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--mist);
+  margin: 0;
+}
+p { margin: 0; }
+.lede { color: var(--mist); }
+.safety {
+  border-left: 3px solid var(--hold);
+  padding: 2px 0 2px 12px;
+  font-size: 15px;
+  color: var(--foam);
+}
+section { display: flex; flex-direction: column; gap: 20px; }
+.group { display: flex; flex-direction: column; gap: 10px; }
+
+/* Steppers */
+.steppers { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.stepper {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.stepper .name { flex: 1; min-width: 0; }
+.stepper .val {
+  font-family: var(--display); font-size: 26px; font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  min-width: 64px; text-align: center;
+}
+button {
+  font: inherit; color: inherit; cursor: pointer;
+  border: 1px solid var(--line); background: var(--water);
+  border-radius: 10px;
+  -webkit-tap-highlight-color: transparent;
+}
+button:focus-visible { outline: 2px solid var(--foam); outline-offset: 2px; }
+button:disabled { opacity: .35; cursor: default; }
+.step {
+  width: 44px; height: 44px; font-size: 24px; line-height: 1; padding: 0;
+}
+.primary {
+  background: var(--phase); color: #04121f; border-color: transparent;
+  font-family: var(--display); font-weight: 600; font-size: 24px;
+  letter-spacing: .06em; text-transform: uppercase;
+  padding: 14px 18px; width: 100%;
+}
+.quiet { padding: 12px 16px; width: 100%; }
+.row { display: flex; gap: 10px; }
+.row > * { flex: 1; }
+
+/* Table */
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 7px 4px; border-bottom: 1px solid var(--line); }
+th { font-weight: 500; font-size: 14px; color: var(--mist); }
+th:first-child, td:first-child { text-align: left; color: var(--mist); width: 3.5em; }
+td.b { color: var(--breathe); }
+td.h { color: var(--hold); }
+td.cut { color: var(--cut); }
+.total { color: var(--mist); font-size: 15px; }
+
+/* Timer face */
+#run { align-items: center; gap: 16px; }
+.face { position: relative; width: min(100%, 340px); aspect-ratio: 1; }
+.face svg { width: 100%; height: 100%; transform: rotate(-90deg); display: block; }
+.face circle { fill: none; stroke-width: 7; }
+.face .track { stroke: var(--line); }
+.face .arc { stroke: var(--phase); stroke-linecap: round; transition: stroke .4s; }
+.readout {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px; text-align: center;
+}
+.phase {
+  font-family: var(--display); font-weight: 600; font-size: 30px;
+  letter-spacing: .16em; color: var(--phase);
+}
+.time {
+  font-family: var(--display); font-weight: 600;
+  font-size: clamp(84px, 30vw, 124px); line-height: .95;
+  font-variant-numeric: tabular-nums;
+}
+.round { color: var(--mist); }
+.next { color: var(--mist); text-align: center; min-height: 1.45em; }
+.pips { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+.pip { width: 22px; height: 8px; border-radius: 4px; background: var(--line); }
+.pip.full { background: var(--hold); }
+.pip.cut { background: var(--cut); }
+.pip.now { background: var(--phase); animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) {
+  .pip.now { animation: none; }
+  body, .face .arc { transition: none; }
+}
+#run .controls { width: 100%; display: flex; flex-direction: column; gap: 10px; }
+.note { font-size: 14px; color: var(--mist); text-align: center; }
+
+/* Summary */
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.stat { background: var(--water); padding: 12px 14px; display: flex; flex-direction: column; }
+.stat b { font-family: var(--display); font-weight: 600; font-size: 38px; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 14px; color: var(--mist); }
+</style>
+</head>
+<body>
+<main>
+
+<section id="setup">
+  <div class="group">
+    <h1>CO<sub>2</sub> table trainer</h1>
+    <p class="lede">The same breath-hold every round, with a shorter rest before each one.</p>
+  </div>
+  <p class="safety">Dry training only. Sit or lie down. Never in water, and never alone in water. This is a timer and it does not know how you are.</p>
+
+  <div class="group">
+    <h2>Your table</h2>
+    <div class="steppers" id="steppers"></div>
+  </div>
+
+  <div class="group">
+    <table>
+      <thead><tr><th>Round</th><th>Breathe</th><th>Hold</th></tr></thead>
+      <tbody id="preview"></tbody>
+    </table>
+    <p class="total" id="total"></p>
+  </div>
+
+  <div class="group">
+    <button class="primary" id="start">Start</button>
+    <div class="row">
+      <button class="quiet" id="soundToggle" aria-pressed="true">Sound on</button>
+      <button class="quiet" id="soundTest">Play the sounds</button>
+    </div>
+    <p class="note">Beeps count down the last ten seconds of each rest and each hold. Turn your phone's volume up and its silent switch off.</p>
+  </div>
+</section>
+
+<section id="run" hidden>
+  <div class="face">
+    <svg viewBox="0 0 200 200" aria-hidden="true">
+      <circle class="track" cx="100" cy="100" r="92"/>
+      <circle class="arc" id="arc" cx="100" cy="100" r="92"/>
+    </svg>
+    <div class="readout">
+      <div class="phase" id="phase">BREATHE</div>
+      <div class="time" id="time" role="timer">2:00</div>
+      <div class="round" id="round">Round 1 of 8</div>
+    </div>
+  </div>
+  <p class="next" id="next"></p>
+  <div class="pips" id="pips"></div>
+  <div class="controls">
+    <button class="primary" id="act">Skip rest</button>
+    <div class="row">
+      <button class="quiet" id="pause">Pause</button>
+      <button class="quiet" id="stop" hidden>End session</button>
+    </div>
+    <p class="note" id="awake"></p>
+  </div>
+</section>
+
+<section id="done" hidden>
+  <div class="group">
+    <h1>Session done</h1>
+    <p class="lede" id="doneLine"></p>
+  </div>
+  <div class="stats">
+    <div class="stat"><b id="sFull">0</b><span>Full holds</span></div>
+    <div class="stat"><b id="sCut">0</b><span>Holds cut short</span></div>
+    <div class="stat"><b id="sTotal">0:00</b><span>Total hold time</span></div>
+    <div class="stat"><b id="sTarget">1:30</b><span>Hold target</span></div>
+  </div>
+  <table>
+    <thead><tr><th>Round</th><th>Breathe</th><th>Held</th></tr></thead>
+    <tbody id="results"></tbody>
+  </table>
+  <div class="group">
+    <button class="primary" id="again">Run it again</button>
+    <button class="quiet" id="change">Change the table</button>
+  </div>
+</section>
+
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const MIN_REST = 15;
+const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+
+// ---- Settings -------------------------------------------------------------
+const FIELDS = [
+  { key: 'hold',      name: 'Hold',                 min: 30, max: 360, step: 5,  show: fmt },
+  { key: 'rounds',    name: 'Rounds',               min: 2,  max: 12,  step: 1,  show: String },
+  { key: 'firstRest', name: 'First rest',           min: 30, max: 300, step: 15, show: fmt },
+  { key: 'drop',      name: 'Each rest shorter by', min: 0,  max: 30,  step: 5,  show: fmt },
+];
+const cfg = { hold: 90, rounds: 8, firstRest: 120, drop: 15, sound: true };
+try {
+  const saved = JSON.parse(localStorage.getItem('co2table.cfg') || '{}');
+  for (const f of FIELDS) {
+    const v = saved[f.key];
+    if (Number.isFinite(v)) cfg[f.key] = Math.min(f.max, Math.max(f.min, v));
+  }
+  if (saved.sound === false) cfg.sound = false;
+} catch (e) {}
+const save = () => { try { localStorage.setItem('co2table.cfg', JSON.stringify(cfg)); } catch (e) {} };
+
+const rests = () => Array.from({ length: cfg.rounds }, (_, i) => Math.max(MIN_REST, cfg.firstRest - i * cfg.drop));
+
+function drawSetup() {
+  $('steppers').innerHTML = FIELDS.map(f => `
+    <div class="stepper">
+      <span class="name">${f.name}</span>
+      <button class="step" data-key="${f.key}" data-dir="-1" aria-label="${f.name}: less" ${cfg[f.key] <= f.min ? 'disabled' : ''}>&minus;</button>
+      <span class="val">${f.show(cfg[f.key])}</span>
+      <button class="step" data-key="${f.key}" data-dir="1" aria-label="${f.name}: more" ${cfg[f.key] >= f.max ? 'disabled' : ''}>+</button>
+    </div>`).join('');
+  const r = rests();
+  $('preview').innerHTML = r.map((s, i) =>
+    `<tr><td>${i + 1}</td><td class="b">${fmt(s)}</td><td class="h">${fmt(cfg.hold)}</td></tr>`).join('');
+  const total = r.reduce((a, b) => a + b, 0) + cfg.hold * cfg.rounds;
+  $('total').textContent = `${cfg.rounds} rounds, about ${Math.round(total / 60)} minutes. Rests never go below ${fmt(MIN_REST)}.`;
+  $('soundToggle').textContent = cfg.sound ? 'Sound on' : 'Sound off';
+  $('soundToggle').setAttribute('aria-pressed', cfg.sound);
+}
+$('steppers').addEventListener('click', e => {
+  const b = e.target.closest('button.step');
+  if (!b) return;
+  const f = FIELDS.find(x => x.key === b.dataset.key);
+  cfg[f.key] = Math.min(f.max, Math.max(f.min, cfg[f.key] + f.step * Number(b.dataset.dir)));
+  save(); drawSetup();
+});
+
+// ---- Sound ----------------------------------------------------------------
+let ctx = null;
+let pending = [];   // oscillators scheduled but not yet played
+function audio() {
+  if (!ctx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) { try { ctx = new AC(); } catch (e) {} }
+  }
+  if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
+  return ctx;
+}
+function tone(freq, at, dur, vol) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = 'sine'; o.frequency.value = freq;
+  g.gain.setValueAtTime(0, at);
+  g.gain.linearRampToValueAtTime(vol, at + 0.01);
+  g.gain.setValueAtTime(vol, at + dur - 0.03);
+  g.gain.linearRampToValueAtTime(0, at + dur);
+  o.connect(g).connect(ctx.destination);
+  o.start(at); o.stop(at + dur + 0.02);
+  pending.push(o);
+  o.onended = () => { pending = pending.filter(x => x !== o); };
+}
+const SOUNDS = {
+  tick:   [[880, 0, .10, .5]],
+  warn:   [[700, 0, .22, .5]],
+  marker: [[520, 0, .07, .25]],
+  start:  [[660, 0, .12, .5], [990, .14, .28, .55]],
+  finish: [[990, 0, .12, .5], [660, .14, .12, .5], [440, .28, .40, .55]],
+  cut:    [[440, 0, .22, .4]],
+};
+const BUZZ = { tick: 40, warn: 120, marker: 30, start: [80, 60, 200], finish: [200, 80, 200, 80, 300], cut: 150 };
+function play(name, delay = 0) {
+  if (cfg.sound && audio()) {
+    const at = ctx.currentTime + Math.max(0, delay) + 0.02;
+    for (const [f, off, dur, vol] of SOUNDS[name]) tone(f, at + off, dur, vol);
+  }
+  if (navigator.vibrate) setTimeout(() => { try { navigator.vibrate(BUZZ[name]); } catch (e) {} }, Math.max(0, delay) * 1000);
+}
+function silence() {
+  for (const o of pending) { try { o.onended = null; o.stop(); } catch (e) {} }
+  pending = [];
+}
+$('soundToggle').addEventListener('click', () => { cfg.sound = !cfg.sound; save(); drawSetup(); });
+$('soundTest').addEventListener('click', () => {
+  const was = cfg.sound; cfg.sound = true;
+  play('warn'); play('tick', .6); play('tick', 1.2); play('start', 1.8); play('marker', 3); play('finish', 3.8);
+  cfg.sound = was;
+});
+
+// ---- Keeping the screen on -----------------------------------------------
+let lock = null, wantLock = false;
+async function keepAwake() {
+  wantLock = true;
+  try {
+    lock = await navigator.wakeLock.request('screen');
+    $('awake').textContent = 'Your screen will stay on until the session ends.';
+  } catch (e) {
+    lock = null;
+    $('awake').textContent = 'This page cannot keep your screen on here. Set your phone\'s auto-lock to a longer time for the session, because the timer stops when the screen locks.';
+  }
+}
+function letSleep() { wantLock = false; if (lock) { lock.release().catch(() => {}); lock = null; } }
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && wantLock) keepAwake();
+});
+
+// ---- The session ----------------------------------------------------------
+let run = null, timer = null;
+const C = 2 * Math.PI * 92;
+$('arc').style.strokeDasharray = C;
+
+function show(view) {
+  for (const v of ['setup', 'run', 'done']) $(v).hidden = v !== view;
+  if (view !== 'run') document.body.removeAttribute('data-phase');
+  window.scrollTo(0, 0);
+}
+const elapsed = () => run.pausedAt != null ? run.pausedAt : (Date.now() - run.startedAt) / 1000;
+
+function cuesFor(phase, dur) {
+  const at = new Map();   // seconds from phase start -> sound
+  if (phase === 'hold') for (let t = 30; t < dur; t += 30) at.set(t, 'marker');
+  if (dur > 10) at.set(dur - 10, 'warn');
+  for (let k = 5; k >= 1; k--) if (dur > k) at.set(dur - k, 'tick');
+  return [...at].map(([t, name]) => ({ t, name, fired: false })).sort((a, b) => a.t - b.t);
+}
+function begin(phase, i) {
+  run.phase = phase; run.i = i;
+  run.dur = phase === 'rest' ? run.rests[i] : run.hold;
+  run.startedAt = Date.now(); run.pausedAt = null;
+  run.cues = cuesFor(phase, run.dur);
+  document.body.dataset.phase = phase;
+  draw();
+}
+function draw() {
+  const e = Math.min(elapsed(), run.dur), rest = run.phase === 'rest';
+  $('phase').textContent = run.pausedAt != null ? 'PAUSED' : rest ? 'BREATHE' : 'HOLD';
+  $('time').textContent = rest ? fmt(Math.ceil(run.dur - e)) : fmt(Math.floor(e));
+  $('round').textContent = `Round ${run.i + 1} of ${run.rounds}`;
+  const frac = rest ? 1 - e / run.dur : e / run.dur;
+  $('arc').style.strokeDashoffset = C * (1 - Math.max(0, Math.min(1, frac)));
+  const last = run.i === run.rounds - 1;
+  $('next').textContent = rest
+    ? `Then hold for ${fmt(run.hold)}`
+    : `Target ${fmt(run.hold)}` + (last ? ', last round' : `, then breathe for ${fmt(run.rests[run.i + 1])}`);
+  $('act').textContent = rest ? 'Skip rest' : 'End hold early';
+  $('pips').innerHTML = run.rests.map((_, k) => {
+    const r = run.results[k];
+    const c = r ? (r.full ? 'full' : 'cut') : k === run.i ? 'now' : '';
+    return `<span class="pip ${c}"></span>`;
+  }).join('');
+}
+function tick() {
+  if (!run || run.pausedAt != null) return;
+  const e = elapsed();
+  for (const c of run.cues) {
+    if (c.fired || c.t > e + 0.25) continue;
+    c.fired = true;
+    if (e - c.t < 1.5) play(c.name, c.t - e);   // drop cues missed while the page was asleep
+  }
+  if (e >= run.dur) {
+    if (run.phase === 'rest') { play('start'); begin('hold', run.i); }
+    else { run.results[run.i] = { full: true, held: run.hold }; play('finish'); advance(); }
+    return;
+  }
+  draw();
+}
+function advance() {
+  if (run.i + 1 < run.rounds) begin('rest', run.i + 1);
+  else finish();
+}
+function startSession() {
+  audio();
+  run = { rests: rests(), hold: cfg.hold, rounds: cfg.rounds, results: [] };
+  $('stop').hidden = true; $('pause').textContent = 'Pause';
+  show('run');
+  begin('rest', 0);
+  keepAwake();
+  clearInterval(timer);
+  timer = setInterval(tick, 100);
+}
+function finish() {
+  clearInterval(timer); timer = null; letSleep();
+  const done = run.results.filter(Boolean);
+  const full = done.filter(r => r.full).length, cut = done.length - full;
+  $('sFull').textContent = full;
+  $('sCut').textContent = cut;
+  $('sTotal').textContent = fmt(done.reduce((a, r) => a + r.held, 0));
+  $('sTarget').textContent = fmt(run.hold);
+  $('doneLine').textContent = done.length === run.rounds
+    ? (cut ? `All ${run.rounds} rounds, ${full} at full length.` : `All ${run.rounds} rounds at full length.`)
+    : `Ended after ${done.length} of ${run.rounds} rounds.`;
+  $('results').innerHTML = run.rests.map((s, k) => {
+    const r = run.results[k];
+    const held = r ? `<td class="${r.full ? 'h' : 'cut'}">${fmt(r.held)}${r.full ? '' : ' cut short'}</td>` : '<td>not reached</td>';
+    return `<tr><td>${k + 1}</td><td class="b">${fmt(s)}</td>${held}</tr>`;
+  }).join('');
+  run = null;
+  show('done');
+}
+
+$('start').addEventListener('click', startSession);
+$('again').addEventListener('click', startSession);
+$('change').addEventListener('click', () => { drawSetup(); show('setup'); });
+$('act').addEventListener('click', () => {
+  if (!run || run.pausedAt != null) return;
+  silence();
+  if (run.phase === 'rest') { play('start'); begin('hold', run.i); }
+  else {
+    run.results[run.i] = { full: false, held: Math.floor(elapsed()) };
+    play('cut'); advance();
+  }
+});
+$('pause').addEventListener('click', () => {
+  if (!run) return;
+  if (run.pausedAt == null) {
+    run.pausedAt = elapsed(); silence();
+    for (const c of run.cues) if (c.t > run.pausedAt) c.fired = false;
+    $('pause').textContent = 'Resume'; $('stop').hidden = false; $('act').disabled = true;
+  } else {
+    audio();
+    run.startedAt = Date.now() - run.pausedAt * 1000; run.pausedAt = null;
+    $('pause').textContent = 'Pause'; $('stop').hidden = true; $('act').disabled = false;
+  }
+  draw();
+});
+$('stop').addEventListener('click', () => {
+  if (!run) return;
+  $('act').disabled = false;
+  if (run.results.filter(Boolean).length) finish();
+  else { clearInterval(timer); timer = null; letSleep(); run = null; drawSetup(); show('setup'); }
+});
+
+drawSetup();
+
+// Offline use once it is on a home screen. Refused on some hosts, which is fine.
+if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {} }
+</script>
+</body>
+</html>
