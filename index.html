@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CO2 table trainer</title>
-<meta name="claude:search" content="A CO2 table timer for dry static breath-hold training, the kind freedivers use. Set the hold time, number of rounds and rest times, press Start, and follow the BREATHE and HOLD phases with a large countdown, beeps and a round tracker, then read a summary of full holds and holds cut short. Dark deep-water look with an aqua breathing phase and an amber hold phase. Also called an apnea table, breath-hold timer or static apnea trainer.">
+<meta name="claude:search" content="A CO2 table timer for dry static breath-hold training, the kind freedivers use. Set the hold time, number of rounds and rest times, press Start, and follow the BREATHE and HOLD phases with a large countdown, beeps and a round tracker, then read a summary of full holds and holds cut short. A second mode, One breath, beeps once every set period for one-breath-a-minute drills. Dark deep-water look with an aqua breathing phase and an amber hold phase. Also called an apnea table, breath-hold timer or static apnea trainer.">
 <meta name="theme-color" content="#06182b">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -112,6 +112,7 @@ button:disabled { opacity: .35; cursor: default; }
 .quiet { padding: 12px 16px; width: 100%; }
 .row { display: flex; gap: 10px; }
 .row > * { flex: 1; }
+.mode[aria-pressed="true"] { border-color: var(--breathe); color: var(--breathe); }
 
 /* Table */
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -172,17 +173,22 @@ td.cut { color: var(--cut); }
 <section id="setup">
   <div class="group">
     <h1>CO<sub>2</sub> table trainer</h1>
-    <p class="lede">The same breath-hold every round, with a shorter rest before each one.</p>
+    <p class="lede" id="lede"></p>
   </div>
   <p class="safety">Dry training only. Sit or lie down. Never in water, and never alone in water. This is a timer and it does not know how you are.</p>
 
+  <div class="row" id="modes">
+    <button class="quiet mode" data-mode="co2">CO2 table</button>
+    <button class="quiet mode" data-mode="one">One breath</button>
+  </div>
+
   <div class="group">
-    <h2>Your table</h2>
+    <h2 id="tableHead">Your table</h2>
     <div class="steppers" id="steppers"></div>
   </div>
 
   <div class="group">
-    <table>
+    <table id="previewTable">
       <thead><tr><th>Round</th><th>Breathe</th><th>Hold</th></tr></thead>
       <tbody id="preview"></tbody>
     </table>
@@ -195,7 +201,7 @@ td.cut { color: var(--cut); }
       <button class="quiet" id="soundToggle" aria-pressed="true">Sound on</button>
       <button class="quiet" id="soundTest">Play the sounds</button>
     </div>
-    <p class="note">Beeps count down the last ten seconds of each rest and each hold. Turn your phone's volume up and its silent switch off.</p>
+    <p class="note" id="cueNote"></p>
   </div>
 </section>
 
@@ -234,7 +240,7 @@ td.cut { color: var(--cut); }
     <div class="stat"><b id="sTotal">0:00</b><span>Total hold time</span></div>
     <div class="stat"><b id="sTarget">1:30</b><span>Hold target</span></div>
   </div>
-  <table>
+  <table id="resultsTable">
     <thead><tr><th>Round</th><th>Breathe</th><th>Held</th></tr></thead>
     <tbody id="results"></tbody>
   </table>
@@ -248,49 +254,76 @@ td.cut { color: var(--cut); }
 
 <script>
 const $ = id => document.getElementById(id);
-const MIN_REST = 15;
+const MIN_REST = 15, READY = 10;
 const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 
 // ---- Settings -------------------------------------------------------------
-const FIELDS = [
-  { key: 'hold',      name: 'Hold',                 min: 30, max: 360, step: 5,  show: fmt },
-  { key: 'rounds',    name: 'Rounds',               min: 2,  max: 12,  step: 1,  show: String },
-  { key: 'firstRest', name: 'First rest',           min: 30, max: 300, step: 15, show: fmt },
-  { key: 'drop',      name: 'Each rest shorter by', min: 0,  max: 30,  step: 5,  show: fmt },
-];
-const cfg = { hold: 90, rounds: 8, firstRest: 120, drop: 15, sound: true };
+const FIELDS = {
+  co2: [
+    { key: 'hold',      name: 'Hold',                 min: 30, max: 360, step: 5,  show: fmt },
+    { key: 'rounds',    name: 'Rounds',               min: 2,  max: 20,  step: 1,  show: String },
+    { key: 'firstRest', name: 'First rest',           min: 30, max: 300, step: 15, show: fmt },
+    { key: 'drop',      name: 'Each rest shorter by', min: 0,  max: 30,  step: 5,  show: fmt },
+  ],
+  one: [
+    { key: 'obInterval', name: 'One breath every', min: 20, max: 180, step: 5, show: fmt },
+    { key: 'obRounds',   name: 'Breaths',          min: 2,  max: 40,  step: 1, show: String },
+  ],
+};
+const ALL_FIELDS = [...FIELDS.co2, ...FIELDS.one];
+const cfg = { mode: 'co2', hold: 90, rounds: 8, firstRest: 120, drop: 15, obInterval: 60, obRounds: 10, sound: true };
 try {
   const saved = JSON.parse(localStorage.getItem('co2table.cfg') || '{}');
-  for (const f of FIELDS) {
+  for (const f of ALL_FIELDS) {
     const v = saved[f.key];
     if (Number.isFinite(v)) cfg[f.key] = Math.min(f.max, Math.max(f.min, v));
   }
   if (saved.sound === false) cfg.sound = false;
+  if (saved.mode === 'one') cfg.mode = 'one';
 } catch (e) {}
 const save = () => { try { localStorage.setItem('co2table.cfg', JSON.stringify(cfg)); } catch (e) {} };
 
 const rests = () => Array.from({ length: cfg.rounds }, (_, i) => Math.max(MIN_REST, cfg.firstRest - i * cfg.drop));
 
 function drawSetup() {
-  $('steppers').innerHTML = FIELDS.map(f => `
+  const one = cfg.mode === 'one';
+  for (const b of document.querySelectorAll('#modes .mode')) b.setAttribute('aria-pressed', b.dataset.mode === cfg.mode);
+  $('lede').textContent = one
+    ? 'One beep every set period. Take a single breath on the beep, then hold until the next one.'
+    : 'The same breath-hold every round, with a shorter rest before each one.';
+  $('tableHead').textContent = one ? 'Your timer' : 'Your table';
+  $('steppers').innerHTML = FIELDS[cfg.mode].map(f => `
     <div class="stepper">
       <span class="name">${f.name}</span>
       <button class="step" data-key="${f.key}" data-dir="-1" aria-label="${f.name}: less" ${cfg[f.key] <= f.min ? 'disabled' : ''}>&minus;</button>
       <span class="val">${f.show(cfg[f.key])}</span>
       <button class="step" data-key="${f.key}" data-dir="1" aria-label="${f.name}: more" ${cfg[f.key] >= f.max ? 'disabled' : ''}>+</button>
     </div>`).join('');
-  const r = rests();
-  $('preview').innerHTML = r.map((s, i) =>
-    `<tr><td>${i + 1}</td><td class="b">${fmt(s)}</td><td class="h">${fmt(cfg.hold)}</td></tr>`).join('');
-  const total = r.reduce((a, b) => a + b, 0) + cfg.hold * cfg.rounds;
-  $('total').textContent = `${cfg.rounds} rounds, about ${Math.round(total / 60)} minutes. Rests never go below ${fmt(MIN_REST)}.`;
+  $('previewTable').hidden = one;
+  if (one) {
+    const total = cfg.obInterval * cfg.obRounds;
+    $('total').textContent = `${cfg.obRounds} breaths, one every ${fmt(cfg.obInterval)}. That is ${fmt(total)}, after a ${READY}-second count-in.`;
+    $('cueNote').textContent = 'One beep per breath and nothing in between. Turn your phone\'s volume up and its silent switch off.';
+  } else {
+    const r = rests();
+    $('preview').innerHTML = r.map((s, i) =>
+      `<tr><td>${i + 1}</td><td class="b">${fmt(s)}</td><td class="h">${fmt(cfg.hold)}</td></tr>`).join('');
+    const total = r.reduce((a, b) => a + b, 0) + cfg.hold * cfg.rounds;
+    $('total').textContent = `${cfg.rounds} rounds, about ${Math.round(total / 60)} minutes. Rests never go below ${fmt(MIN_REST)}.`;
+    $('cueNote').textContent = 'Beeps count down the last ten seconds of each rest and each hold. Turn your phone\'s volume up and its silent switch off.';
+  }
   $('soundToggle').textContent = cfg.sound ? 'Sound on' : 'Sound off';
   $('soundToggle').setAttribute('aria-pressed', cfg.sound);
 }
+$('modes').addEventListener('click', e => {
+  const b = e.target.closest('button.mode');
+  if (!b) return;
+  cfg.mode = b.dataset.mode; save(); drawSetup();
+});
 $('steppers').addEventListener('click', e => {
   const b = e.target.closest('button.step');
   if (!b) return;
-  const f = FIELDS.find(x => x.key === b.dataset.key);
+  const f = ALL_FIELDS.find(x => x.key === b.dataset.key);
   cfg[f.key] = Math.min(f.max, Math.max(f.min, cfg[f.key] + f.step * Number(b.dataset.dir)));
   save(); drawSetup();
 });
@@ -325,8 +358,9 @@ const SOUNDS = {
   start:  [[660, 0, .12, .5], [990, .14, .28, .55]],
   finish: [[990, 0, .12, .5], [660, .14, .12, .5], [440, .28, .40, .55]],
   cut:    [[440, 0, .22, .4]],
+  breath: [[880, 0, .30, .55]],
 };
-const BUZZ = { tick: 40, warn: 120, marker: 30, start: [80, 60, 200], finish: [200, 80, 200, 80, 300], cut: 150 };
+const BUZZ = { tick: 40, warn: 120, marker: 30, start: [80, 60, 200], finish: [200, 80, 200, 80, 300], cut: 150, breath: 200 };
 function play(name, delay = 0) {
   if (cfg.sound && audio()) {
     const at = ctx.currentTime + Math.max(0, delay) + 0.02;
@@ -376,32 +410,39 @@ const elapsed = () => run.pausedAt != null ? run.pausedAt : (Date.now() - run.st
 
 function cuesFor(phase, dur) {
   const at = new Map();   // seconds from phase start -> sound
-  if (phase === 'hold') for (let t = 30; t < dur; t += 30) at.set(t, 'marker');
-  if (dur > 10) at.set(dur - 10, 'warn');
-  for (let k = 5; k >= 1; k--) if (dur > k) at.set(dur - k, 'tick');
+  if (phase === 'ready') {
+    for (let k = 3; k >= 1; k--) at.set(dur - k, 'tick');
+  } else if (run.mode === 'co2') {
+    if (phase === 'hold') for (let t = 30; t < dur; t += 30) at.set(t, 'marker');
+    if (dur > 10) at.set(dur - 10, 'warn');
+    for (let k = 5; k >= 1; k--) if (dur > k) at.set(dur - k, 'tick');
+  }   // one-breath holds have no cues: the only sound is the beep for each breath
   return [...at].map(([t, name]) => ({ t, name, fired: false })).sort((a, b) => a.t - b.t);
 }
 function begin(phase, i) {
   run.phase = phase; run.i = i;
-  run.dur = phase === 'rest' ? run.rests[i] : run.hold;
+  run.dur = phase === 'ready' ? READY : phase === 'rest' ? run.rests[i] : run.hold;
   run.startedAt = Date.now(); run.pausedAt = null;
   run.cues = cuesFor(phase, run.dur);
-  document.body.dataset.phase = phase;
+  document.body.dataset.phase = phase === 'hold' ? 'hold' : 'rest';
   draw();
 }
 function draw() {
-  const e = Math.min(elapsed(), run.dur), rest = run.phase === 'rest';
-  $('phase').textContent = run.pausedAt != null ? 'PAUSED' : rest ? 'BREATHE' : 'HOLD';
-  $('time').textContent = rest ? fmt(Math.ceil(run.dur - e)) : fmt(Math.floor(e));
-  $('round').textContent = `Round ${run.i + 1} of ${run.rounds}`;
-  const frac = rest ? 1 - e / run.dur : e / run.dur;
+  const e = Math.min(elapsed(), run.dur), one = run.mode === 'one';
+  const rest = run.phase === 'rest', down = one || rest;   // one-breath counts down to the next beep
+  $('phase').textContent = run.pausedAt != null ? 'PAUSED' : run.phase === 'ready' ? 'GET READY' : rest ? 'BREATHE' : 'HOLD';
+  $('time').textContent = down ? fmt(Math.ceil(run.dur - e)) : fmt(Math.floor(e));
+  $('round').textContent = `${one ? 'Breath' : 'Round'} ${run.i + 1} of ${run.rounds}`;
+  const frac = down ? 1 - e / run.dur : e / run.dur;
   $('arc').style.strokeDashoffset = C * (1 - Math.max(0, Math.min(1, frac)));
   const last = run.i === run.rounds - 1;
-  $('next').textContent = rest
-    ? `Then hold for ${fmt(run.hold)}`
+  $('next').textContent = one
+    ? (run.phase === 'ready' ? 'Take one breath on each beep, then hold' : last ? 'Last one' : 'One breath at the next beep')
+    : rest ? `Then hold for ${fmt(run.hold)}`
     : `Target ${fmt(run.hold)}` + (last ? ', last round' : `, then breathe for ${fmt(run.rests[run.i + 1])}`);
+  $('act').hidden = one;
   $('act').textContent = rest ? 'Skip rest' : 'End hold early';
-  $('pips').innerHTML = run.rests.map((_, k) => {
+  $('pips').innerHTML = Array.from({ length: run.rounds }, (_, k) => {
     const r = run.results[k];
     const c = r ? (r.full ? 'full' : 'cut') : k === run.i ? 'now' : '';
     return `<span class="pip ${c}"></span>`;
@@ -416,8 +457,14 @@ function tick() {
     if (e - c.t < 1.5) play(c.name, c.t - e);   // drop cues missed while the page was asleep
   }
   if (e >= run.dur) {
-    if (run.phase === 'rest') { play('start'); begin('hold', run.i); }
-    else { run.results[run.i] = { full: true, held: run.hold }; play('finish'); advance(); }
+    if (run.phase === 'ready') { play('breath'); begin('hold', 0); }
+    else if (run.phase === 'rest') { play('start'); begin('hold', run.i); }
+    else {
+      run.results[run.i] = { full: true, held: run.hold };
+      if (run.mode === 'co2') { play('finish'); advance(); }
+      else if (run.i + 1 < run.rounds) { play('breath'); begin('hold', run.i + 1); }
+      else { play('finish'); finish(); }
+    }
     return;
   }
   draw();
@@ -428,30 +475,46 @@ function advance() {
 }
 function startSession() {
   audio();
-  run = { rests: rests(), hold: cfg.hold, rounds: cfg.rounds, results: [] };
-  $('stop').hidden = true; $('pause').textContent = 'Pause';
+  const one = cfg.mode === 'one';
+  run = one
+    ? { mode: 'one', rests: [], hold: cfg.obInterval, rounds: cfg.obRounds, results: [] }
+    : { mode: 'co2', rests: rests(), hold: cfg.hold, rounds: cfg.rounds, results: [] };
+  $('stop').hidden = true; $('pause').textContent = 'Pause'; $('act').disabled = false;
   show('run');
-  begin('rest', 0);
+  begin(one ? 'ready' : 'rest', 0);
   keepAwake();
   clearInterval(timer);
   timer = setInterval(tick, 100);
 }
 function finish() {
   clearInterval(timer); timer = null; letSleep();
+  const one = run.mode === 'one';
   const done = run.results.filter(Boolean);
   const full = done.filter(r => r.full).length, cut = done.length - full;
-  $('sFull').textContent = full;
-  $('sCut').textContent = cut;
-  $('sTotal').textContent = fmt(done.reduce((a, r) => a + r.held, 0));
-  $('sTarget').textContent = fmt(run.hold);
-  $('doneLine').textContent = done.length === run.rounds
-    ? (cut ? `All ${run.rounds} rounds, ${full} at full length.` : `All ${run.rounds} rounds at full length.`)
-    : `Ended after ${done.length} of ${run.rounds} rounds.`;
-  $('results').innerHTML = run.rests.map((s, k) => {
-    const r = run.results[k];
-    const held = r ? `<td class="${r.full ? 'h' : 'cut'}">${fmt(r.held)}${r.full ? '' : ' cut short'}</td>` : '<td>not reached</td>';
-    return `<tr><td>${k + 1}</td><td class="b">${fmt(s)}</td>${held}</tr>`;
-  }).join('');
+  const tile = (id, value, label) => { $(id).textContent = value; $(id).nextElementSibling.textContent = label; };
+  if (one) {
+    tile('sFull', done.length, 'Breaths done');
+    tile('sCut', run.rounds, 'Breaths planned');
+    tile('sTotal', fmt(done.length * run.hold), 'Total time');
+    tile('sTarget', fmt(run.hold), 'One breath every');
+    $('doneLine').textContent = done.length === run.rounds
+      ? `All ${run.rounds} breaths, one every ${fmt(run.hold)}.`
+      : `Ended after ${done.length} of ${run.rounds} breaths.`;
+  } else {
+    tile('sFull', full, 'Full holds');
+    tile('sCut', cut, 'Holds cut short');
+    tile('sTotal', fmt(done.reduce((a, r) => a + r.held, 0)), 'Total hold time');
+    tile('sTarget', fmt(run.hold), 'Hold target');
+    $('doneLine').textContent = done.length === run.rounds
+      ? (cut ? `All ${run.rounds} rounds, ${full} at full length.` : `All ${run.rounds} rounds at full length.`)
+      : `Ended after ${done.length} of ${run.rounds} rounds.`;
+    $('results').innerHTML = run.rests.map((s, k) => {
+      const r = run.results[k];
+      const held = r ? `<td class="${r.full ? 'h' : 'cut'}">${fmt(r.held)}${r.full ? '' : ' cut short'}</td>` : '<td>not reached</td>';
+      return `<tr><td>${k + 1}</td><td class="b">${fmt(s)}</td>${held}</tr>`;
+    }).join('');
+  }
+  $('resultsTable').hidden = one;
   run = null;
   show('done');
 }
@@ -460,7 +523,7 @@ $('start').addEventListener('click', startSession);
 $('again').addEventListener('click', startSession);
 $('change').addEventListener('click', () => { drawSetup(); show('setup'); });
 $('act').addEventListener('click', () => {
-  if (!run || run.pausedAt != null) return;
+  if (!run || run.pausedAt != null || run.mode === 'one') return;
   silence();
   if (run.phase === 'rest') { play('start'); begin('hold', run.i); }
   else {
