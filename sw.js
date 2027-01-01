@@ -1,5 +1,5 @@
 // Offline support: the page first from the network (so updates arrive), everything else from the cache.
-const CACHE = 'co2-table-v1';
+const CACHE = 'co2-table-v2';
 const CORE = ['./', 'index.html', 'manifest.webmanifest', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(
